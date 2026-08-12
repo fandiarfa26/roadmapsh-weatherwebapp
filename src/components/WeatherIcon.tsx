@@ -121,12 +121,12 @@ export function WeatherIcon({ iconId, label }: WeatherIconProps) {
       className="weather-icon"
       viewBox="0 0 24 24"
       role="img"
+      aria-label={label}
       aria-hidden="false"
       focusable="false"
       width="100%"
       height="100%"
     >
-      <title>{label}</title>
       {content}
     </svg>
   );

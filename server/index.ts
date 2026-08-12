@@ -12,6 +12,8 @@ const port = Number(process.env.PORT || 5173);
 export async function createApp() {
   const app = express();
 
+  app.use('/api/weather', createWeatherRouter({ apiKey: () => process.env.VC_API_KEY }));
+
   if (isDev) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -26,8 +28,6 @@ export async function createApp() {
     app.use(express.static(distDir));
     app.use((_req, res) => res.sendFile(path.join(distDir, 'index.html')));
   }
-
-  app.use('/api/weather', createWeatherRouter({ apiKey: () => process.env.VC_API_KEY }));
 
   return app;
 }

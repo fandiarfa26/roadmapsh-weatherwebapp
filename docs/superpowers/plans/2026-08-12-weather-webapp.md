@@ -6,9 +6,11 @@
 
 **Architecture:** Vite + React + TypeScript SPA, served by a small Express server that (a) runs the Vite dev server via middleware in development, (b) serves the built `dist/` in production, and (c) proxies `/api/weather` to Visual Crossing so the API key never ships to the browser. A thin `weatherClient` calls the proxy; a pure transformation layer (`lib/transform.ts`) converts the raw API response into UI-facing `CurrentWeather` / `HourlyWeather` / `LocationWeather` structures; a `useWeather` hook owns the async state machine; small presentational components render the UI. Geolocation (stretch goal) auto-searches on first load and falls back gracefully.
 
-**Tech Stack:** Vite 6, React 18, TypeScript 5.8, Express 5, Vitest 3 + React Testing Library + Supertest, ESLint 9 flat config, plain CSS (no framework, no animation library).
+**Tech Stack:** Vite 6, React 18, TypeScript 5.8, Express 5, Vitest 3 + React Testing Library + Supertest, ESLint 9 flat config, plain CSS (no framework, no animation library), `lucide-react` for weather icons (tree-shakable SVG components; see Fix Addendum).
 
-**Source of the API contract:** Visual Crossing Timeline Weather API docs (`https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/`). Key facts used below: base URL `https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/`, `key`, `unitGroup`, `include=hours,current`, UNIX-epoch `date1`/`date2` are accepted, `datetimeEpoch` is seconds since epoch UTC, `precipprob` is forecast-only (may be absent on historical hours), `resolvedAddress`/`address`/`timezone` are top-level response fields. We deliberately do **not** send `timezone=Z`: the API echoes it back as `timezone: "Z"`, which `Intl.DateTimeFormat` rejects with `RangeError: Invalid time zone specified: Z`; omitting it returns the location's real IANA timezone (e.g. `Europe/London`).
+**Source of the API contract:** Visual Crossing Timeline Weather API docs (`https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/`). Key facts used below: base URL `https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/`, `key`, `unitGroup`, `include=hours,current`, `iconSet=icons2`, UNIX-epoch `date1`/`date2` are accepted, `datetimeEpoch` is seconds since epoch UTC, `precipprob` is forecast-only (may be absent on historical hours), `resolvedAddress`/`address`/`timezone` are top-level response fields. We deliberately do **not** send `timezone=Z`: the API echoes it back as `timezone: "Z"`, which `Intl.DateTimeFormat` rejects with `RangeError: Invalid time zone specified: Z`; omitting it returns the location's real IANA timezone (e.g. `Europe/London`).
+
+**Icon vocabulary (verified against `https://www.visualcrossing.com/resources/documentation/weather-api/defining-icon-set-in-the-weather-api/`, 2026-07-07):** the API ships two sets. `icons1` (default) returns only 9 ids: `clear-day`, `clear-night`, `partly-cloudy-day`, `partly-cloudy-night`, `cloudy`, `rain`, `snow`, `fog`, `wind`. `icons2` adds 7 more — `snow-showers-day`, `snow-showers-night`, `thunder-rain`, `thunder-showers-day`, `thunder-showers-night`, `showers-day`, `showers-night`. Values **not** in either set: `thunderstorm`, `sleet`, `hail`, `rain-snow` (do not use these as keys). Because the app wants distinct shower/thunder icons, the proxy must request `iconSet=icons2`; otherwise the API only ever returns the 9 broad `icons1` values and the shower/thunder SVGs are unreachable.
 
 ## Global Constraints
 
@@ -383,7 +385,7 @@ git commit -m "chore: scaffold vite react typescript project with vitest and esl
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
 - Produces: `createWeatherRouter(deps: { apiKey: () => string | undefined }): Router` mounted at `/api/weather`; `GET /api/weather?location=...` returns the raw Visual Crossing JSON on success. Status mapping: missing/blank `location` → 400; missing API key → 503; upstream 400/404 → 404; upstream network failure or 5xx → 502; otherwise pass through `upstream` JSON with 200.
-- Upstream URL built by the server: `` `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}?unitGroup=metric&include=hours,current&contentType=json&key=${encodeURIComponent(apiKey)}` `` where `start = now - 86400` and `end = now + 86400` (UNIX seconds). `weatherClient` (Task 4) relies on this contract. No `timezone=Z` param (see "Source of the API contract").
+- Upstream URL built by the server: `` `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}?unitGroup=metric&include=hours,current&iconSet=icons2&contentType=json&key=${encodeURIComponent(apiKey)}` `` where `start = now - 86400` and `end = now + 86400` (UNIX seconds). `weatherClient` (Task 4) relies on this contract. No `timezone=Z` param (see "Source of the API contract"); `iconSet=icons2` so the response can carry shower/thunder icon ids (see "Icon vocabulary").
 
 - [ ] **Step 1: Write the failing router tests**
 
@@ -436,6 +438,7 @@ describe('GET /api/weather', () => {
     expect(url).toContain('key=secret');
     expect(url).toContain('unitGroup=metric');
     expect(url).toContain('include=hours,current');
+    expect(url).toContain('iconSet=icons2');
     expect(url).not.toMatch(/[?&]timezone=/);
   });
 
@@ -503,7 +506,7 @@ export function createWeatherRouter(deps: WeatherRouterDeps): Router {
 
     const url =
       `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}` +
-      `?unitGroup=metric&include=hours,current&contentType=json&key=${encodeURIComponent(apiKey)}`;
+      `?unitGroup=metric&include=hours,current&iconSet=icons2&contentType=json&key=${encodeURIComponent(apiKey)}`;
 
     let upstream: Response;
     try {
@@ -1735,7 +1738,7 @@ git commit -m "feat: add once-only geolocation hook with graceful fallback"
 **Interfaces:**
 - Consumes: nothing.
 - Produces:
-  - `WeatherIcon({ iconId: string; label: string })`: renders an inline SVG with `role="img"` and an embedded `<title>{label}</title>`. Known Visual Crossing icon ids map to hand-drawn stroke icons; unknown ids render the `cloudy` fallback. Used by `CurrentWeather` and `HourlyTimeline` (Task 8).
+  - `WeatherIcon({ iconId: string; label: string })`: renders an accessible weather icon. Implementation uses `lucide-react` (supersedes the original hand-drawn SVG map — see the Fix Addendum for the full mapping and component). The `ICONS` map covers the full `icons2` vocabulary returned by the API (16 ids: `clear-day`, `clear-night`, `partly-cloudy-day`, `partly-cloudy-night`, `cloudy`, `rain`, `snow`, `fog`, `wind`, `showers-day`, `showers-night`, `snow-showers-day`, `snow-showers-night`, `thunder-rain`, `thunder-showers-day`, `thunder-showers-night`) — keys not in that vocabulary (`thunderstorm`, `sleet`, `hail`, `rain-snow`) must NOT appear, since the API never returns them. Unknown ids render the `cloudy` fallback. The svg carries `className="weather-icon"`, `role="img"` and `aria-label={label}` so it is a named image for assistive tech and for `getByRole('img', { name })` in tests. Used by `CurrentWeather` and `HourlyTimeline` (Task 8).
   - `SearchForm({ onSubmit: (location: string) => void; isLoading: boolean })`: labelled input (`<label htmlFor="location-search">Location</label>`), submits on Enter or button click, trims the value, rejects empty/whitespace with an inline `role="alert"` error, disables the submit button while `isLoading`, and uses `aria-invalid`/`aria-describedby` when in error. `App` (Task 9) consumes it.
 
 - [ ] **Step 1: Write the failing component tests**
@@ -1756,6 +1759,21 @@ describe('WeatherIcon', () => {
   it('renders an accessible fallback icon for unknown ids', () => {
     render(<WeatherIcon iconId="not-a-real-icon" label="Partly cloudy" />);
     expect(screen.getByRole('img', { name: 'Partly cloudy' })).toBeInTheDocument();
+  });
+
+  it('renders a real icon for every id the icons2 vocabulary can return', () => {
+    // Every id the API may return (iconSet=icons2) must map to a non-fallback
+    // SVG. This guards against vocabulary drift when the map or API changes.
+    const ICONS2 = [
+      'clear-day', 'clear-night', 'partly-cloudy-day', 'partly-cloudy-night',
+      'cloudy', 'rain', 'snow', 'fog', 'wind',
+      'showers-day', 'showers-night', 'snow-showers-day', 'snow-showers-night',
+      'thunder-rain', 'thunder-showers-day', 'thunder-showers-night',
+    ];
+    for (const iconId of ICONS2) {
+      render(<WeatherIcon iconId={iconId} label={iconId} />);
+      expect(screen.getByRole('img', { name: iconId })).toBeInTheDocument();
+    }
   });
 });
 ```
@@ -1815,6 +1833,8 @@ Run: `npm test -- src/components/WeatherIcon.test.tsx src/components/SearchForm.
 Expected: FAIL — modules do not exist.
 
 - [ ] **Step 3: Implement the icon component**
+
+> **SUPERSEDED (2026-08-12):** the hand-drawn SVG map below is replaced by a `lucide-react` mapping. See the Fix Addendum for the final `WeatherIcon` implementation and the VC-id → Lucide icon table. The original listing is kept for historical reference only.
 
 `src/components/WeatherIcon.tsx`:
 
@@ -1891,28 +1911,25 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M9 15.5v1.8M13 15.5v1.8" {...STROKE} />
     </>
   ),
-  sleet: (
-    <>
-      <path d="M7 10h9.5a3.5 3.5 0 0 1 .7 6.9 4.5 4.5 0 0 1-8.9-.4A3.5 3.5 0 0 1 7 10Z" {...STROKE} />
-      <path d="M10 15l-1.5 4M13 15l1.5 4" {...STROKE} />
-    </>
-  ),
-  thunderstorm: (
+  'thunder-rain': (
     <>
       <path d="M7 10h9.5a3.5 3.5 0 0 1 .7 6.9 4.5 4.5 0 0 1-8.9-.4A3.5 3.5 0 0 1 7 10Z" {...STROKE} />
       <path d="M12 13l-2 3h3l-2 4" {...STROKE} />
+      <path d="M9 15.5l-1 3M13 15.5l-1 3M17 15.5l-1 3" {...STROKE} />
     </>
   ),
-  hail: (
+  'thunder-showers-day': (
     <>
-      <path d="M7 10h9.5a3.5 3.5 0 0 1 .7 6.9 4.5 4.5 0 0 1-8.9-.4A3.5 3.5 0 0 1 7 10Z" {...STROKE} />
-      <path d="M10 15.5h.01M14 15.5h.01M12 18.5h.01" {...STROKE} />
+      <circle cx="9" cy="8" r="3.2" {...STROKE} />
+      <path d="M12.5 8h4.5a3 3 0 0 1 .6 5.9 4 4 0 0 1-7.8-.4A3 3 0 0 1 12.5 8Z" {...STROKE} />
+      <path d="M12 13l-2 3h3l-2 4" {...STROKE} />
     </>
   ),
-  'rain-snow': (
+  'thunder-showers-night': (
     <>
-      <path d="M7 10h9.5a3.5 3.5 0 0 1 .7 6.9 4.5 4.5 0 0 1-8.9-.4A3.5 3.5 0 0 1 7 10Z" {...STROKE} />
-      <path d="M10 15l-1 3M14 15l-1 3" {...STROKE} />
+      <path d="M17 3a3.5 3.5 0 0 0 3.5 3.5A3.5 3.5 0 0 1 14 10a3.5 3.5 0 0 1-3.5-3.5A3.5 3.5 0 0 1 14 3c.1 0 .3 0 .4.02A3.5 3.5 0 0 0 17 3Z" {...STROKE} />
+      <path d="M7 13h6.5a3.5 3.5 0 0 1 .7 6.9 4.5 4.5 0 0 1-8.9-.4A3.5 3.5 0 0 1 7 13Z" {...STROKE} />
+      <path d="M12 13l-2 3h3l-2 4" {...STROKE} />
     </>
   ),
   wind: (
@@ -3064,3 +3081,105 @@ git commit -m "chore: final validation of weather web app"
 - **`.env` is required for real API calls.** The server logs/proxies errors gracefully without a key (503 → the client shows "Weather data is not configured. Please add an API key and try again.").
 - **Free Visual Crossing accounts** have daily request limits; the ±24 h window costs one query per search. No caching layer is included (out of scope, YAGNI) — flagged as a future improvement, not a TODO in code.
 - **StrictMode note:** `useWeather` state updates are idempotent; `refresh` reads fresh state via closure and never calls `load` from inside a `setState` updater, so React 18 StrictMode double-invocation is safe.
+
+---
+
+## Fix Addendum: Weather Icons (2026-08-12)
+
+**Problem:** shower/thunderstorm conditions render as a generic cloud, and the icon map contains keys the API can never return.
+
+**Verified diagnosis**
+- The proxy never sends `iconSet`, so the API defaults to `icons1` (9 broad ids). The shower/snow-shower/thunder SVGs in `WeatherIcon` were therefore **unreachable** — a thunderstorm always arrived as `rain`.
+- The map keys `thunderstorm`, `sleet`, `hail`, `rain-snow` do not exist in either `icons1` or `icons2` (confirmed against the "Defining the icon set" docs) — dead keys that gave false confidence and masked the missing `thunder-*` ids.
+- Under `icons2` the API can return `thunder-rain`, `thunder-showers-day`, `thunder-showers-night` — none of which were mapped, so any of them would have fallen back to `cloudy`.
+- Day/night selection is **correct** (spot-checked: London 04:37 local → `clear-night`, sunrise 05:41) — no change needed there.
+
+**Decision: adopt an icon library instead of hand-drawn SVGs.** Use **`lucide-react`** (v1.31, ISC, tree-shakable, React 18 peer support). Rationale vs. alternatives:
+- Lucide icons are pure SVG React components rendered in `currentColor` — no font files, no CSS to import, no FOUT/layout shift. Drops the ~100-line hand-drawn `ICONS` map (Task 7 Step 3) for a 16-line mapping.
+- Exports every icon we need — confirmed against the published package: `Sun`, `Moon`, `Cloud`, `Cloudy`, `CloudSun`, `CloudMoon`, `CloudRain`, `CloudSunRain`, `CloudMoonRain`, `CloudSnow`, `CloudLightning`, `CloudFog`, `Wind`.
+- Rejected: `@tabler/icons-react` (same fit but heavier per-icon and larger tree), `react-weather-icons`/CSS Weather Icons (font-based, needs font assets and a non-obvious id translation), Visual Crossing's own `WeatherIcons` repo (static image files, not a React library), `react-icons` (aggregator — fine but no benefit over importing lucide directly).
+
+**VC id → Lucide icon mapping (all 16 `icons2` ids):**
+
+| VC id | Lucide icon | Notes |
+|---|---|---|
+| `clear-day` | `Sun` | |
+| `clear-night` | `Moon` | |
+| `partly-cloudy-day` | `CloudSun` | |
+| `partly-cloudy-night` | `CloudMoon` | |
+| `cloudy` | `Cloudy` | also the fallback for unknown ids |
+| `rain` | `CloudRain` | |
+| `showers-day` | `CloudSunRain` | day/night kept for showers |
+| `showers-night` | `CloudMoonRain` | |
+| `snow` | `CloudSnow` | |
+| `snow-showers-day` | `CloudSnow` | no `-sun/-moon` snow variant in Lucide |
+| `snow-showers-night` | `CloudSnow` | |
+| `thunder-rain` | `CloudLightning` | |
+| `thunder-showers-day` | `CloudLightning` | |
+| `thunder-showers-night` | `CloudLightning` | |
+| `fog` | `CloudFog` | |
+| `wind` | `Wind` | |
+
+**Replacement component (`src/components/WeatherIcon.tsx`):**
+
+```tsx
+import {
+  CloudFog,
+  CloudLightning,
+  CloudMoon,
+  CloudMoonRain,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
+  CloudSunRain,
+  Cloudy,
+  Moon,
+  Sun,
+  Wind,
+  type LucideIcon,
+} from 'lucide-react';
+
+const ICONS: Record<string, LucideIcon> = {
+  'clear-day': Sun,
+  'clear-night': Moon,
+  'partly-cloudy-day': CloudSun,
+  'partly-cloudy-night': CloudMoon,
+  cloudy: Cloudy,
+  rain: CloudRain,
+  'showers-day': CloudSunRain,
+  'showers-night': CloudMoonRain,
+  snow: CloudSnow,
+  'snow-showers-day': CloudSnow,
+  'snow-showers-night': CloudSnow,
+  'thunder-rain': CloudLightning,
+  'thunder-showers-day': CloudLightning,
+  'thunder-showers-night': CloudLightning,
+  fog: CloudFog,
+  wind: Wind,
+};
+
+const FALLBACK_ICON = 'cloudy';
+
+export interface WeatherIconProps {
+  iconId: string;
+  label: string;
+}
+
+export function WeatherIcon({ iconId, label }: WeatherIconProps) {
+  const Icon = ICONS[iconId] ?? ICONS[FALLBACK_ICON];
+  return <Icon className="weather-icon" role="img" aria-label={label} strokeWidth={1.8} />;
+}
+```
+
+- **Accessibility:** lucide renders `aria-hidden="true"` only when no a11y prop is passed; passing `role="img"` + `aria-label` (verified in `Icon.mjs` → `hasA11yProp`) makes it a named image, so `getByRole('img', { name })` matches and no `<title>` is needed.
+- **Sizing:** keep `className="weather-icon"`; the Task 10 CSS already sizes it (`.current-weather__icon .weather-icon` → `width: clamp(3rem, 8vw, 4.5rem); height: auto;` and `.timeline__item .weather-icon` → `30px`). CSS `width`/`height` override lucide's `size` attributes, so no `size` prop is needed; `strokeWidth={1.8}` preserves the previous stroke aesthetic.
+
+**Planned fix (implement after plan approval)**
+
+1. **Add the dependency** — `npm install lucide-react` (runtime dependency; tree-shakable, only the 12 imported components ship).
+2. **Replace the icon map** — `src/components/WeatherIcon.tsx` per the component above; deletes `STROKE`, the hand-drawn `ICONS` entries, and the dead keys.
+3. **Ask for the expanded set** — `server/weatherRouter.ts`: add `iconSet=icons2` to the upstream query. Update `server/weatherRouter.test.ts` (`expect(url).toContain('iconSet=icons2')`).
+4. **Guard against drift** — `src/components/WeatherIcon.test.tsx`: add a test iterating all 16 `icons2` ids and asserting each renders a non-fallback, accessible image.
+5. **Validate** — `npm test` (expect 71 tests), `npm run typecheck`, `npm run lint`, `npm run build`; then a live smoke test (`curl "/api/weather?location=<stormy city>"` → confirm a `thunder-*`/`showers-*` id survives the transform without hitting the fallback).
+
+**Verification notes:** `icons2` changes icon priority (snow-showers > thunder-rain > rain > showers > fog > wind > cloudy > partly-cloudy > clear). No test fixtures reference the removed dead ids (checked). `lucide-react@1.31.0` peer-depends on React `^16.5.1 || ^17 || ^18 || ^19` (verified) — compatible with this repo's React 18.

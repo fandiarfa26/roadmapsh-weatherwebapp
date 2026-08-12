@@ -44,7 +44,7 @@ describe('GET /api/weather', () => {
     expect(url).toContain('key=secret');
     expect(url).toContain('unitGroup=metric');
     expect(url).toContain('include=hours,current');
-    expect(url).toContain('timezone=Z');
+    expect(url).not.toMatch(/[?&]timezone=/);
   });
 
   it('maps upstream 400 to 404', async () => {

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Vite 6, React 18, TypeScript 5.8, Express 5, Vitest 3 + React Testing Library + Supertest, ESLint 9 flat config, plain CSS (no framework, no animation library).
 
-**Source of the API contract:** Visual Crossing Timeline Weather API docs (`https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/`). Key facts used below: base URL `https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/`, `key`, `unitGroup`, `include=hours,current`, `timezone=Z`, UNIX-epoch `date1`/`date2` are accepted, `datetimeEpoch` is seconds since epoch UTC, `precipprob` is forecast-only (may be absent on historical hours), `resolvedAddress`/`address`/`timezone` are top-level response fields.
+**Source of the API contract:** Visual Crossing Timeline Weather API docs (`https://www.visualcrossing.com/resources/documentation/weather-api/timeline-weather-api/`). Key facts used below: base URL `https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline/`, `key`, `unitGroup`, `include=hours,current`, UNIX-epoch `date1`/`date2` are accepted, `datetimeEpoch` is seconds since epoch UTC, `precipprob` is forecast-only (may be absent on historical hours), `resolvedAddress`/`address`/`timezone` are top-level response fields. We deliberately do **not** send `timezone=Z`: the API echoes it back as `timezone: "Z"`, which `Intl.DateTimeFormat` rejects with `RangeError: Invalid time zone specified: Z`; omitting it returns the location's real IANA timezone (e.g. `Europe/London`).
 
 ## Global Constraints
 
@@ -383,7 +383,7 @@ git commit -m "chore: scaffold vite react typescript project with vitest and esl
 **Interfaces:**
 - Consumes: nothing from earlier tasks.
 - Produces: `createWeatherRouter(deps: { apiKey: () => string | undefined }): Router` mounted at `/api/weather`; `GET /api/weather?location=...` returns the raw Visual Crossing JSON on success. Status mapping: missing/blank `location` → 400; missing API key → 503; upstream 400/404 → 404; upstream network failure or 5xx → 502; otherwise pass through `upstream` JSON with 200.
-- Upstream URL built by the server: `` `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}?unitGroup=metric&include=hours,current&timezone=Z&contentType=json&key=${encodeURIComponent(apiKey)}` `` where `start = now - 86400` and `end = now + 86400` (UNIX seconds). `weatherClient` (Task 4) relies on this contract.
+- Upstream URL built by the server: `` `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}?unitGroup=metric&include=hours,current&contentType=json&key=${encodeURIComponent(apiKey)}` `` where `start = now - 86400` and `end = now + 86400` (UNIX seconds). `weatherClient` (Task 4) relies on this contract. No `timezone=Z` param (see "Source of the API contract").
 
 - [ ] **Step 1: Write the failing router tests**
 
@@ -436,7 +436,7 @@ describe('GET /api/weather', () => {
     expect(url).toContain('key=secret');
     expect(url).toContain('unitGroup=metric');
     expect(url).toContain('include=hours,current');
-    expect(url).toContain('timezone=Z');
+    expect(url).not.toMatch(/[?&]timezone=/);
   });
 
   it('maps upstream 400 to 404', async () => {
@@ -503,7 +503,7 @@ export function createWeatherRouter(deps: WeatherRouterDeps): Router {
 
     const url =
       `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}` +
-      `?unitGroup=metric&include=hours,current&timezone=Z&contentType=json&key=${encodeURIComponent(apiKey)}`;
+      `?unitGroup=metric&include=hours,current&contentType=json&key=${encodeURIComponent(apiKey)}`;
 
     let upstream: Response;
     try {

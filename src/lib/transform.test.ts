@@ -148,4 +148,25 @@ describe('transformWeatherResponse', () => {
     raw.resolvedAddress = undefined;
     expect(transformWeatherResponse(raw, NOW).locationName).toBe('NYC');
   });
+
+  it('treats a "Z" timezone from the API as UTC instead of throwing', () => {
+    // Regression: the upstream API used to return timezone "Z"; Intl rejects
+    // "Z" with a RangeError, which previously surfaced as a generic network error.
+    const raw = makeRaw();
+    raw.timezone = 'Z';
+    const result = transformWeatherResponse(raw, NOW);
+    expect(result.timezone).toBe('UTC');
+    expect(result.hourly[24].timeLabel).toBe('12:00');
+  });
+
+  it('falls back to UTC when the timezone is missing or invalid', () => {
+    const missing = makeRaw();
+    missing.timezone = undefined;
+    expect(transformWeatherResponse(missing, NOW).timezone).toBe('UTC');
+
+    const invalid = makeRaw();
+    invalid.timezone = 'Mars/Olympus';
+    expect(() => transformWeatherResponse(invalid, NOW)).not.toThrow();
+    expect(transformWeatherResponse(invalid, NOW).timezone).toBe('UTC');
+  });
 });

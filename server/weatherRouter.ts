@@ -32,7 +32,7 @@ export function createWeatherRouter(deps: WeatherRouterDeps): Router {
 
     const url =
       `${VC_BASE}/${encodeURIComponent(location)}/${start}/${end}` +
-      `?unitGroup=metric&include=hours,current&timezone=Z&contentType=json&key=${encodeURIComponent(apiKey)}`;
+      `?unitGroup=metric&include=hours,current&contentType=json&key=${encodeURIComponent(apiKey)}`;
 
     let upstream: Response;
     try {

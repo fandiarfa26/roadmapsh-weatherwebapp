@@ -1,4 +1,4 @@
-import { formatDayLabel, formatTimeLabel } from './format';
+import { formatDayLabel, formatTimeLabel, resolveTimeZone } from './format';
 import type {
   CurrentWeather,
   HourlyWeather,
@@ -60,7 +60,7 @@ export function transformWeatherResponse(
     throw new InvalidWeatherResponseError('Weather service returned no data for this location.');
   }
 
-  const timeZone = raw.timezone || 'UTC';
+  const timeZone = resolveTimeZone(raw.timezone);
   const locationName = raw.resolvedAddress?.trim() || raw.address?.trim() || 'Unknown location';
 
   const hours = raw.days

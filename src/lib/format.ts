@@ -11,6 +11,16 @@ export function formatPercent(value: number | null): string {
   return `${Math.round(value)}%`;
 }
 
+export function resolveTimeZone(value: string | undefined): string {
+  if (!value) return 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-GB', { timeZone: value }).format(0);
+    return value;
+  } catch {
+    return 'UTC';
+  }
+}
+
 export function formatTimeLabel(epochSeconds: number, timeZone: string): string {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone,

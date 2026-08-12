@@ -28,6 +28,7 @@ function rawPayload(locationName = 'London, England'): RawWeatherResponse {
     timezone: 'Europe/London',
     days: [
       {
+        datetime: new Date((now - 3600) * 1000).toISOString(),
         datetimeEpoch: now - 3600,
         hours: [
           {
